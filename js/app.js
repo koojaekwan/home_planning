@@ -11,6 +11,9 @@
   const RING_R = 42;
   const RING_C = 2 * Math.PI * RING_R;
 
+  const APP_PASSCODE = '182707'; // 원하는 비밀번호로 변경하세요
+  const UNLOCK_KEY = 'homecare.unlocked.v1';
+
   const state = {
     view: localStorage.getItem(KEYS.view) || 'cards',
     filter: localStorage.getItem(KEYS.filter) || '전체',
@@ -97,6 +100,58 @@
       const raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : fallback;
     } catch (e) { return fallback; }
+  }
+
+  /* ── 비밀번호 잠금 ─────────────────────────────────────── */
+  function isUnlockedSession() {
+    try {
+      return sessionStorage.getItem(UNLOCK_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setUnlockedSession(val) {
+    try {
+      if (val) sessionStorage.setItem(UNLOCK_KEY, '1');
+      else sessionStorage.removeItem(UNLOCK_KEY);
+    } catch (e) { /* noop */ }
+  }
+
+  function initLockGate(onUnlock) {
+    const lockModal = $('#lockModal');
+    const form = $('#lockForm');
+    const input = $('#lockPassword');
+    const err = $('#lockError');
+
+    if (!lockModal || !form || !input) {
+      onUnlock();
+      return;
+    }
+
+    if (isUnlockedSession()) {
+      lockModal.hidden = true;
+      onUnlock();
+      return;
+    }
+
+    lockModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    setTimeout(function () { input.focus(); }, 60);
+
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (input.value === APP_PASSCODE) {
+        setUnlockedSession(true);
+        if (err) err.textContent = '';
+        lockModal.hidden = true;
+        document.body.style.overflow = '';
+        onUnlock();
+      } else {
+        if (err) err.textContent = '비밀번호가 일치하지 않습니다.';
+        input.select();
+      }
+    });
   }
 
   /* ── 주기 계산 ─────────────────────────────────────────── */
@@ -696,16 +751,13 @@
     btn.disabled = true;
     btn.textContent = '보내는 중…';
     try {
-      const headers = {
-        'Content-Type': 'application/json',
-        apikey: DB.cfg.key
-      };
-      if (/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(DB.cfg.key)) {
-        headers.Authorization = 'Bearer ' + DB.cfg.key;
-      }
       const res = await fetch(DB.cfg.url + '/functions/v1/send-reminders?test=1', {
         method: 'POST',
-        headers: headers,
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: DB.cfg.key,
+          Authorization: 'Bearer ' + DB.cfg.key
+        },
         body: '{}'
       });
       const data = await res.json().catch(function () { return {}; });
@@ -841,8 +893,8 @@
 
   async function handleConnect() {
     const btn = $('#sbSave');
-    const url = $('#sbUrl').value;
-    const key = $('#sbKey').value;
+    const url = $('#sbUrl').value.trim();
+    const key = $('#sbKey').value.trim();
 
     btn.disabled = true;
     btn.textContent = '연결 중…';
@@ -850,10 +902,6 @@
 
     try {
       const count = await DB.connect({ url: url, key: key });
-      if (DB.cfg) {
-        $('#sbUrl').value = DB.cfg.url;
-        $('#sbKey').value = DB.cfg.key;
-      }
       $('#sbState').textContent = '✅ 연결 완료 · 항목 ' + count + '개를 동기화했어요';
       $('#sbDisconnect').hidden = false;
       $('#currentModeLabel').textContent = 'Supabase';
@@ -875,12 +923,10 @@
     btn.textContent = '확인 중…';
     $('#sbState').textContent = '';
     try {
-      const clean = await DB.testConnection({
-        url: $('#sbUrl').value,
-        key: $('#sbKey').value
+      await DB.testConnection({
+        url: $('#sbUrl').value.trim().replace(/\/+$/, ''),
+        key: $('#sbKey').value.trim()
       });
-      $('#sbUrl').value = clean.url;
-      $('#sbKey').value = clean.key;
       $('#sbState').textContent = '✅ 연결 성공 · 테이블이 준비되어 있어요';
     } catch (e) {
       $('#sbState').textContent = '⚠ ' + e.message;
@@ -893,13 +939,13 @@
   function handleDisconnect() {
     if (!window.confirm('Supabase 연결을 해제할까요?\n현재 목록은 이 브라우저에 그대로 남습니다.')) return;
     DB.disconnect();
-    $('#sbUrl').value = '';
-    $('#sbKey').value = '';
-    $('#sbDisconnect').hidden = true;
-    $('#currentModeLabel').textContent = '이 브라우저';
-    $('#sbState').textContent = '연결을 해제했어요. 이제 이 브라우저에만 저장됩니다.';
+    $('#sbUrl').value = DB.cfg ? DB.cfg.url : '';
+    $('#sbKey').value = DB.cfg ? DB.cfg.key : '';
+    $('#sbDisconnect').hidden = !DB.cfg;
+    $('#currentModeLabel').textContent = DB.cfg ? 'Supabase' : '이 브라우저';
+    $('#sbState').textContent = '기본 Supabase 연결로 복원했어요.';
     renderAll();
-    toast('로컬 저장으로 전환했어요');
+    toast('기본 Supabase 연결로 복원했어요');
   }
 
   async function handleEnableNotify() {
@@ -995,6 +1041,7 @@
 
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
+      if (!$('#lockModal').hidden) return;
       $$('.modal').forEach(function (m) {
         if (!m.hidden) closeModal(m.id);
       });
@@ -1072,9 +1119,16 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
-  } else {
+  let booted = false;
+  function startOnce() {
+    if (booted) return;
+    booted = true;
     boot();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { initLockGate(startOnce); });
+  } else {
+    initLockGate(startOnce);
   }
 })();

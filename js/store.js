@@ -17,6 +17,11 @@
     vapid: 'homecare.vapid.v1'
   };
 
+  const DEFAULT_SUPABASE = {
+    url: 'https://piogckdcnwyerwyhzmhi.supabase.co',
+    key: 'sb_publishable_Y-_fHW_c1-3HaZe6wBnmPQ_cwJmR-ed'
+  };
+
   const T_ITEMS = 'care_items';
   const T_LOGS = 'care_logs';
   const DAY = 86400000;

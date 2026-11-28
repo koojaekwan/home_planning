@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#f6f5f2" />
+<title>우리 집 관리 · 청소 루틴</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="집 관리" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">🏠</div>
+      <div class="brand-text">
+        <h1>우리 집 관리</h1>
+        <p id="todayLabel">—</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="notifyBtn" title="알림 설정" aria-label="알림 설정">
+        <span aria-hidden="true">🔔</span>
+        <span class="dot" id="notifyDot" hidden></span>
+      </button>
+      <span class="status-pill" id="storeStatus" title="데이터 저장 위치">
+        <span class="status-dot"></span><span id="storeStatusText">로컬 저장</span>
+      </span>
+      <button class="ghost-btn" id="settingsBtn">설정</button>
+      <button class="primary-btn" id="addBtn"><span aria-hidden="true">＋</span> 항목 추가</button>
+    </div>
+  </header>
+
+  <section class="summary" id="summary" aria-label="요약"></section>
+
+  <section class="alert-banner" id="alertBanner" hidden></section>
+
+  <section class="toolbar">
+    <div class="filters" id="filters" role="group" aria-label="카테고리 필터"></div>
+    <div class="toolbar-right">
+      <div class="legend" aria-hidden="true">
+        <span class="lg ok">여유</span>
+        <span class="lg soon">임박</span>
+        <span class="lg due">오늘</span>
+        <span class="lg over">초과</span>
+      </div>
+      <div class="segmented" id="viewToggle" role="tablist" aria-label="보기 방식">
+        <button data-view="cards" class="active" role="tab">카드</button>
+        <button data-view="timeline" role="tab">타임라인</button>
+      </div>
+    </div>
+  </section>
+
+  <main>
+    <section id="cardsView" class="cards" aria-live="polite"></section>
+    <section id="timelineView" class="timeline" hidden></section>
+    <div class="empty" id="emptyState" hidden>
+      <div class="empty-emoji">🧹</div>
+      <h2>관리할 항목이 없어요</h2>
+      <p>화장실 청소, 필터 교체처럼 주기적으로 해야 할 일을 추가해 보세요.</p>
+      <button class="primary-btn" id="emptyAddBtn">＋ 첫 항목 추가하기</button>
+    </div>
+  </main>
+
+  <section class="history">
+    <div class="history-head">
+      <h2>최근 기록</h2>
+      <span class="history-count" id="historyCount"></span>
+    </div>
+    <ul class="history-list" id="historyList"></ul>
+  </section>
+
+  <footer class="footer">
+    <span>집 관리 · 주기 알림 대시보드</span>
+    <span id="footerMode"></span>
+  </footer>
+</div>
+
+<!-- 항목 추가/수정 -->
+<div class="modal" id="itemModal" hidden>
+  <div class="modal-backdrop" data-close="itemModal"></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="itemModalTitle">
+    <div class="modal-head">
+      <h2 id="itemModalTitle">항목 추가</h2>
+      <button class="icon-btn" data-close="itemModal" aria-label="닫기">✕</button>
+    </div>
+    <form id="itemForm" class="modal-body">
+      <input type="hidden" name="id" />
+      <label class="field">
+        <span class="field-label">이름</span>
+        <input name="name" required maxlength="40" placeholder="예: 화장실 청소" autocomplete="off" />
+      </label>
+
+      <div class="field-row">
+        <label class="field field-icon">
+          <span class="field-label">아이콘</span>
+          <input name="icon" maxlength="4" value="🧽" autocomplete="off" />
+          <div class="emoji-quick" id="emojiQuick">
+            <button type="button">🧽</button><button type="button">🚽</button><button type="button">🛏️</button>
+            <button type="button">🧺</button><button type="button">🌬️</button><button type="button">❄️</button>
+            <button type="button">🚿</button><button type="button">🪴</button><button type="button">🪟</button>
+            <button type="button">🧊</button><button type="button">💧</button><button type="button">🧹</button>
+          </div>
+        </label>
+        <label class="field">
+          <span class="field-label">카테고리</span>
+          <input name="category" list="categoryList" maxlength="20" placeholder="청소" autocomplete="off" />
+          <datalist id="categoryList">
+            <option>청소</option><option>위생</option><option>가전</option>
+            <option>세탁</option><option>주방</option><option>생활</option>
+          </datalist>
+        </label>
+      </div>
+
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">주기</span>
+          <input name="cycleValue" type="number" min="1" max="3650" step="1" required value="7" />
+        </label>
+        <label class="field">
+          <span class="field-label">단위</span>
+          <select name="cycleUnit">
+            <option value="day">일</option>
+            <option value="week">주</option>
+            <option value="month">개월</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">마지막으로 한 날짜 <em>(비우면 '아직 안 함')</em></span>
+        <input name="lastDone" type="date" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">메모 <em>(선택)</em></span>
+        <input name="note" maxlength="120" placeholder="예: 욕실용 세제로" autocomplete="off" />
+      </label>
+
+      <div class="modal-actions">
+        <button type="button" class="ghost-btn danger-text" id="deleteItemBtn" hidden>삭제</button>
+        <span class="spacer"></span>
+        <button type="button" class="ghost-btn" data-close="itemModal">취소</button>
+        <button type="submit" class="primary-btn">저장</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 설정 -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-backdrop" data-close="settingsModal"></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <h2 id="settingsTitle">설정</h2>
+      <button class="icon-btn" data-close="settingsModal" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <section class="settings-block">
+        <h3>저장 위치</h3>
+        <p class="hint">
+          지금은 <strong id="currentModeLabel">이 브라우저</strong>에 저장하고 있어요.
+          Supabase를 연결하면 휴대폰·PC에서 같은 목록을 함께 볼 수 있습니다.
+        </p>
+        <label class="field">
+          <span class="field-label">Project URL</span>
+          <input id="sbUrl" placeholder="https://abcdefgh.supabase.co" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span class="field-label">anon public key</span>
+          <input id="sbKey" placeholder="eyJhbGciOi..." autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="btn-row">
+          <button class="ghost-btn" id="sbTest">연결 테스트</button>
+          <button class="primary-btn" id="sbSave">저장 후 동기화</button>
+          <button class="ghost-btn danger-text" id="sbDisconnect" hidden>연결 해제</button>
+        </div>
+        <p class="hint" id="sbState"></p>
+        <p class="hint tiny">
+          테이블 준비: 프로젝트의 SQL Editor에서 <code>supabase/schema.sql</code> 내용을 한 번 실행하세요.
+        </p>
+      </section>
+
+      <hr />
+
+      <section class="settings-block">
+        <h3>알림</h3>
+        <p class="hint">
+          <strong>사이트를 닫아도</strong> 알림을 받으려면 푸시 알림을 켜세요.
+          Supabase 연결과 VAPID 설정이 필요합니다. (설정 방법은 README 참고)
+        </p>
+
+        <div class="push-status" id="pushStatus">
+          <span class="push-dot"></span>
+          <span id="pushStatusText">이 기기 푸시 알림 꺼짐</span>
+        </div>
+
+        <div class="btn-row">
+          <button class="ghost-btn" id="pushToggle">푸시 알림 켜기</button>
+          <button class="ghost-btn" id="pushTest" hidden>테스트 알림 보내기</button>
+          <button class="ghost-btn" id="notifyEnable">브라우저 알림 허용</button>
+        </div>
+        <p class="hint inline" id="notifyState"></p>
+
+        <div class="vapid-box" id="vapidRow" hidden>
+          <label class="field">
+            <span class="field-label">VAPID 공개키</span>
+            <input id="vapidKey" placeholder="BEl62iUYgU..." autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="btn-row">
+            <button class="ghost-btn" id="vapidSave">키 저장</button>
+            <span class="hint inline">generate-vapid-keys.ps1 실행 결과의 공개키</span>
+          </div>
+        </div>
+
+        <p class="hint tiny">
+          알림은 기본적으로 <strong>08:00 ~ 22:00</strong> 사이에 하루 한 번 발송됩니다.
+        </p>
+      </section>
+
+      <hr />
+
+      <section class="settings-block">
+        <h3>데이터</h3>
+        <div class="btn-row">
+          <button class="ghost-btn" id="seedBtn">샘플 데이터 불러오기</button>
+          <button class="ghost-btn danger-text" id="clearBtn">모든 항목 삭제</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

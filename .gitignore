@@ -1,0 +1,30 @@
+# 환경 변수 및 비밀번호 파일 (절대 GitHub에 올리지 않음)
+
+.env
+.env.*
+!.env.example
+
+# VAPID 개인키 등 민감한 인증 파일
+
+.pem
+.key
+vapid.json
+vapid.txt
+
+# 운영체제 및 에디터 캐시/설정 파일
+
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Vercel 및 Node 로컬 폴더
+
+.vercel
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

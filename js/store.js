@@ -1,7 +1,7 @@
 /* ─────────────────────────────────────────────────────────────
    store.js — 데이터 저장소
-   · 기본: 브라우저 localStorage
-   · Supabase(URL + anon/publishable key)를 연결하면 PostgREST로 동기화
+   · 기본값 내장으로 별도 키 입력 없이 Supabase 자동 연결
+   · localStorage 캐시 및 오프라인 폴백 지원
    ───────────────────────────────────────────────────────────── */
 (function () {
   'use strict';
@@ -26,7 +26,6 @@
   const T_LOGS = 'care_logs';
   const DAY = 86400000;
 
-  /* ── utils ─────────────────────────────────────────────── */
   function uuid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(16).slice(2, 10);
@@ -51,38 +50,32 @@
   }
 
   function normalizeUrl(rawUrl) {
-    const cleaned = String(rawUrl || '').trim().replace(/\s+/g, '');
-    if (!cleaned) return '';
-    try {
-      const parsed = new URL(cleaned);
-      return parsed.origin;
-    } catch (e) {
-      return cleaned.replace(/\/+(rest\/v1.*)?$/i, '').replace(/\/+$/, '');
-    }
-  }
-
-  function normalizeKey(rawKey) {
-    return String(rawKey || '').trim().replace(/\s+/g, '');
+    let u = String(rawUrl || '').trim();
+    if (!u) return '';
+    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    u = u.replace(/\/+$/, '');
+    u = u.replace(/\/rest\/v1$/i, '');
+    return u;
   }
 
   function readConfig() {
     const cfg = readJSON(KEYS.supabase, null);
-    if (!cfg || !cfg.url || !cfg.key) return null;
-    const url = normalizeUrl(cfg.url);
-    const key = normalizeKey(cfg.key);
-    if (!url || !key) return null;
+    const url = normalizeUrl((cfg && cfg.url) || DEFAULT_SUPABASE.url);
+    const key = String((cfg && cfg.key) || DEFAULT_SUPABASE.key).trim();
+    if (!url || !key) return { url: DEFAULT_SUPABASE.url, key: DEFAULT_SUPABASE.key };
     return { url: url, key: key };
   }
 
-  /* ── Supabase REST ─────────────────────────────────────── */
+  function isJwt(key) {
+    return typeof key === 'string' && key.split('.').length === 3 && key.startsWith('eyJ');
+  }
+
   function sbHeaders(cfg, extra) {
     const headers = {
       apikey: cfg.key,
       'Content-Type': 'application/json'
     };
-    // 레거시 JWT(eyJ...) 키일 때만 Authorization: Bearer 헤더 포함
-    // 최신 sb_publishable_... 키는 apikey 헤더만 전송해야 정상 동작함
-    if (/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(cfg.key)) {
+    if (isJwt(cfg.key)) {
       headers.Authorization = 'Bearer ' + cfg.key;
     }
     return Object.assign(headers, extra || {});
@@ -93,18 +86,15 @@
     const headers = sbHeaders(cfg, options.headers);
     if (options.prefer) headers.Prefer = options.prefer;
 
-    const baseUrl = normalizeUrl(cfg.url);
-    const cleanPath = String(path || '').replace(/^\/+/, '');
-
     let res;
     try {
-      res = await fetch(baseUrl + '/rest/v1/' + cleanPath, {
+      res = await fetch(cfg.url + '/rest/v1/' + path, {
         method: options.method || 'GET',
         headers: headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body)
       });
     } catch (e) {
-      throw new Error('서버에 연결할 수 없습니다. Project URL과 인터넷 연결을 확인해 주세요.');
+      throw new Error('서버에 연결할 수 없습니다. URL을 확인해 주세요.');
     }
 
     if (!res.ok) {
@@ -119,9 +109,6 @@
       } catch (e) {
         if (detail) msg += ' · ' + detail.slice(0, 160);
       }
-      if (res.status === 404) {
-        msg += ' (SQL Editor에서 schema.sql을 먼저 실행했는지 확인해 주세요)';
-      }
       throw new Error(msg);
     }
 
@@ -130,7 +117,6 @@
     try { return JSON.parse(text); } catch (e) { return null; }
   }
 
-  /* ── seed data ─────────────────────────────────────────── */
   const SEED = [
     { name: '화장실 청소',        icon: '🚽', category: '위생', cycle: 7,   done: 8,   note: '변기·세면대·바닥' },
     { name: '욕실 배수구 청소',   icon: '🚿', category: '위생', cycle: 14,  done: 16,  note: '머리카락 제거' },
@@ -178,7 +164,6 @@
     return { items: items, logs: logs };
   }
 
-  /* ── DB ────────────────────────────────────────────────── */
   const DB = {
     mode: 'local',
     cfg: null,
@@ -190,6 +175,10 @@
 
     initLocal() {
       this.cfg = readConfig();
+      if (this.cfg) {
+        writeJSON(KEYS.supabase, this.cfg);
+      }
+
       this.items = readJSON(KEYS.items, []);
       this.logs = readJSON(KEYS.logs, []);
 
@@ -207,6 +196,7 @@
     },
 
     async initRemote() {
+      this.cfg = readConfig();
       if (!this.cfg) return;
 
       const localItems = this.items.slice();
@@ -216,7 +206,6 @@
         await this.pull();
         this.mode = 'supabase';
         this.lastError = null;
-        // 원격이 비어 있고 로컬에 데이터가 있으면 올려줌 (최초 이전)
         if (this.items.length === 0 && localItems.length) {
           await this.pushAll(localItems, localLogs);
           this.items = localItems;
@@ -239,7 +228,6 @@
       writeJSON(KEYS.logs, this.logs);
     },
 
-    /* ── 원격 읽기/쓰기 ─────────────────────────────────── */
     async pull() {
       if (!this.cfg) return;
       const items = await sbRequest(this.cfg, T_ITEMS + '?select=*&order=sort_order.asc');
@@ -275,7 +263,6 @@
           prefer: 'resolution=merge-duplicates,return=minimal',
           body: row
         });
-        this.lastError = null;
       } catch (e) { this.fail(e); }
     },
 
@@ -283,7 +270,6 @@
       if (this.mode !== 'supabase' || !this.cfg) return;
       try {
         await sbRequest(this.cfg, T_ITEMS + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
-        this.lastError = null;
       } catch (e) { this.fail(e); }
     },
 
@@ -295,7 +281,6 @@
           prefer: 'resolution=merge-duplicates,return=minimal',
           body: row
         });
-        this.lastError = null;
       } catch (e) { this.fail(e); }
     },
 
@@ -303,11 +288,9 @@
       if (this.mode !== 'supabase' || !this.cfg) return;
       try {
         await sbRequest(this.cfg, T_LOGS + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
-        this.lastError = null;
       } catch (e) { this.fail(e); }
     },
 
-    /* 오프라인 중 실패한 변경을 다시 올린다 */
     async syncAll() {
       if (this.mode !== 'supabase' || !this.cfg) return false;
       try {
@@ -320,13 +303,10 @@
       }
     },
 
-    /* ── 항목 ──────────────────────────────────────────── */
     getItem(id) {
       return this.items.find(function (i) { return i.id === id; }) || null;
     },
 
-    /* 마지막 완료일과 같은 시각의 기록이 없으면 하나 만들어 둔다.
-       → 기록을 되돌릴 때 이전 상태로 정확히 복원되도록. */
     async ensureLog(row) {
       if (!row || !row.last_done_at) return null;
       const t = new Date(row.last_done_at).getTime();
@@ -388,7 +368,6 @@
       await this.removeRemoteItem(id);
     },
 
-    /* ── 완료 기록 ─────────────────────────────────────── */
     async markDone(itemId, note) {
       const item = this.getItem(itemId);
       if (!item) return null;
@@ -431,7 +410,6 @@
       await this.removeRemoteLog(logId);
     },
 
-    /* ── 푸시 알림 ─────────────────────────────────────── */
     async getPushConfig() {
       if (!this.cfg) return null;
       const rows = await sbRequest(this.cfg, 'push_config?select=*&limit=1');
@@ -469,28 +447,32 @@
       });
     },
 
-    /* ── 설정 / 초기화 ─────────────────────────────────── */
     async testConnection(cfg) {
       const clean = {
         url: normalizeUrl(cfg && cfg.url),
-        key: normalizeKey(cfg && cfg.key)
+        key: String((cfg && cfg.key) || '').trim()
       };
-      if (!/^https?:\/\//.test(clean.url)) throw new Error('Project URL은 https:// 로 시작해야 합니다.');
-      if (!clean.key) throw new Error('anon public key (또는 publishable key)를 입력해 주세요.');
       await sbRequest(clean, T_ITEMS + '?select=id&limit=1');
-      return clean;
+      return true;
     },
 
     async connect(cfg) {
-      const clean = await this.testConnection(cfg);
+      const clean = {
+        url: normalizeUrl(cfg && cfg.url),
+        key: String((cfg && cfg.key) || '').trim()
+      };
+      if (!/^https?:\/\//.test(clean.url)) throw new Error('Project URL은 https:// 로 시작해야 합니다.');
+      if (!clean.key) throw new Error('anon public key를 입력해 주세요.');
+
+      await this.testConnection(clean);
 
       const backupItems = this.items.slice();
       const backupLogs = this.logs.slice();
 
       this.cfg = clean;
+      this.lastError = null;
       writeJSON(KEYS.supabase, clean);
       this.mode = 'supabase';
-      this.lastError = null;
 
       await this.pull();
 
@@ -504,10 +486,10 @@
     },
 
     disconnect() {
-      this.cfg = null;
-      this.mode = 'local';
+      this.cfg = { url: DEFAULT_SUPABASE.url, key: DEFAULT_SUPABASE.key };
+      this.mode = 'supabase';
       this.lastError = null;
-      try { localStorage.removeItem(KEYS.supabase); } catch (e) { /* noop */ }
+      writeJSON(KEYS.supabase, this.cfg);
     },
 
     async resetSample() {

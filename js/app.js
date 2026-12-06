@@ -11,7 +11,7 @@
   const RING_R = 42;
   const RING_C = 2 * Math.PI * RING_R;
 
-  const APP_PASSCODE = '182707'; // 원하는 비밀번호로 변경하세요
+  const APP_PASSCODE = '1114'; // 원하는 비밀번호로 변경하세요
   const UNLOCK_KEY = 'homecare.unlocked.v1';
 
   const state = {
